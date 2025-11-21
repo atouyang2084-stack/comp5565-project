@@ -1,4 +1,5 @@
 const hre = require("hardhat");
+const copyAbi = require('./copy-abi'); // 假设 copy-abi.js 位于同一目录下
 
 async function main() {
   // 1. 获取 Hardhat 提供的测试账户
@@ -42,6 +43,8 @@ async function main() {
   console.log(`✅ Service Center ${serviceCenter.address} added successfully.`);
   
   console.log("--- Setup Complete ---");
+
+  copyAbi();
 
   // 返回关键信息，方便在其他脚本中使用 (如自动化测试)
   return {
