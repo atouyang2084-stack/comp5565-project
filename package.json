@@ -14,5 +14,8 @@
     "@nomicfoundation/hardhat-network-helpers": "^1.1.2",
     "@nomicfoundation/hardhat-toolbox": "^6.1.0",
     "hardhat": "^2.27.0"
+  },
+  "dependencies": {
+    "dotenv": "^17.2.3"
   }
 }

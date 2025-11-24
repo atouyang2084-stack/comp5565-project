@@ -1,62 +1,86 @@
 const hre = require("hardhat");
-const copyAbi = require('./copy-abi'); // 假设 copy-abi.js 位于同一目录下
+const copyAbi = require('./copy-abi');
+require("dotenv").config(); 
 
 async function main() {
-  // 1. 获取 Hardhat 提供的测试账户
-  // 这些账户将模拟不同的利益相关者角色
-  const [deployer, manufacturer, retailer, customer1, serviceCenter] = await hre.ethers.getSigners();
+    const networkName = hre.network.name;
+    const signers = await hre.ethers.getSigners();
+    
+    let adminAddress; // 部署者地址
+    let adminSigner; // 部署者/Admin 的 Signer 对象
 
-  console.log("--- Deployment Information ---");
-  console.log("Deployer Address (Used to pay for deployment):", deployer.address);
-  console.log("Manufacturer Address:", manufacturer.address);
-  console.log("Retailer Address:", retailer.address);
-  console.log("Service Center Address:", serviceCenter.address);
-  console.log("Customer Address (Customer1):", customer1.address);
-  
-  // 2. 部署 ProvenanceAndWarranty 合约
-  // 构造函数需要制造商的初始地址
-  const ContractFactory = await hre.ethers.getContractFactory("ProvenanceAndWarranty");
-  
-  // 部署时将制造商的地址传入构造函数
-  const provenanceAndWarranty = await ContractFactory.deploy(manufacturer.address);
+    if (networkName === "localhost" || networkName === "hardhat") {
+        adminSigner = signers[0];
+        adminAddress = adminSigner.address;
 
-  // 等待部署完成
-  await provenanceAndWarranty.waitForDeployment();
-  const contractAddress = await provenanceAndWarranty.getAddress();
+    } else if (networkName === "sepolia" || networkName === "mainnet") {
+        adminSigner = signers[0];
+        adminAddress = adminSigner.address;
+        
+        // 从 .env 读取 Sepolia/主网的真实地址
+        if (!process.env.SEPOLIA_RETAILER_ADDR || !process.env.SEPOLIA_SERVICE_CENTER_ADDR) {
+            throw new Error("❌ 公共网络部署失败：请在 .env 文件中配置零售商和服务中心的地址！");
+        }
+    } else {
+        throw new Error(`❌ 未知的网络: ${networkName}`);
+    }
 
-  console.log("\nContract Deployed to Address:", contractAddress);
-  
-  // 3. 初始化角色：将零售商和服务中心地址添加到合约中
-  console.log("\n--- Initializing Roles on Contract ---");
-  
-  // 确保使用制造商的账户连接合约来发送角色设置交易
-  const manufacturerContract = provenanceAndWarranty.connect(manufacturer);
-  
-  // 添加零售商
-  let txRetailer = await manufacturerContract.addRetailer(retailer.address);
-  await txRetailer.wait();
-  console.log(`✅ Retailer ${retailer.address} added successfully.`);
+    console.log(`\n--- 部署到网络: ${networkName} ---`);
+    console.log("Admin/Deployer Address:", adminAddress);
 
-  // 添加服务中心
-  let txServiceCenter = await manufacturerContract.addServiceCenter(serviceCenter.address);
-  await txServiceCenter.wait();
-  console.log(`✅ Service Center ${serviceCenter.address} added successfully.`);
-  
-  console.log("--- Setup Complete ---");
+    // -----------------------------------------------------
+    // 1. 部署 ProvenanceAndWarranty 合约，传入 Admin 地址
+    // -----------------------------------------------------
+    const ContractFactory = await hre.ethers.getContractFactory("ProvenanceAndWarranty");
+    
+    // 构造函数传入 Admin 地址
+    const provenanceAndWarranty = await ContractFactory.deploy(adminAddress); 
 
-  copyAbi();
+    await provenanceAndWarranty.waitForDeployment();
+    const contractAddress = await provenanceAndWarranty.getAddress();
 
-  // 返回关键信息，方便在其他脚本中使用 (如自动化测试)
-  return {
-    contractAddress,
-    manufacturerAddress: manufacturer.address,
-    retailerAddress: retailer.address,
-    serviceCenterAddress: serviceCenter.address,
-    customerAddress: customer1.address
-  };
+    console.log("\nContract Deployed to Address:", contractAddress);
+    
+    // -----------------------------------------------------
+    // 2. 初始化角色 (Admin 使用 authorize 函数进行授权)
+    // -----------------------------------------------------
+    console.log("\n--- 初始化 Admin 权限 ---");
+    
+    // Admin 连接合约
+    const adminContract = provenanceAndWarranty.connect(adminSigner);
+
+    // 【注意：制造商自动被构造函数授权，无需再授权一次】
+    console.log(`✅ Admin ${adminAddress} 已被自动授权为制造商。`);
+
+    if (networkName === "localhost" || networkName === "hardhat") {
+        // 仅在本地测试时，自动授权零售商和服务中心
+        const retailerAddress = signers[2].address; 
+        const serviceCenterAddress = signers[3].address;
+
+        await adminContract.authorizeRetailer(retailerAddress);
+        await adminContract.authorizeServiceCenter(serviceCenterAddress);
+        console.log(`✅ 本地测试: 授权零售商: ${retailerAddress}`);
+        console.log(`✅ 本地测试: 授权服务中心: ${serviceCenterAddress}`);
+        
+        copyAbi(); // 复制 ABI
+        
+    } else if (networkName === "sepolia" || networkName === "mainnet") {
+        // 在公共网络中，使用 .env 中配置的真实地址进行授权
+        const retailerAddress = process.env.SEPOLIA_RETAILER_ADDR; 
+        const serviceCenterAddress = process.env.SEPOLIA_SERVICE_CENTER_ADDR;
+
+        await adminContract.authorizeRetailer(retailerAddress);
+        await adminContract.authorizeServiceCenter(serviceCenterAddress);
+        console.log(`✅ Sepolia: 授权零售商: ${retailerAddress}`);
+        console.log(`✅ Sepolia: 授权服务中心: ${serviceCenterAddress}`);
+    }
+
+    console.log("--- Setup Complete ---");
+
+    return { contractAddress, adminAddress };
 }
 
 main().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
+    console.error(error);
+    process.exitCode = 1;
 });

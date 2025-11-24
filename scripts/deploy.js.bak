@@ -1,0 +1,98 @@
+const hre = require("hardhat");
+const copyAbi = require('./copy-abi'); // 导入本地复制 ABI 的脚本
+require("dotenv").config(); // 用于读取 Sepolia/主网的私钥和地址
+
+async function main() {
+  // -----------------------------------------------------
+  // 1. 根据当前网络获取账户和地址
+  // -----------------------------------------------------
+  const networkName = hre.network.name;
+
+  let deployer; // 支付 Gas 费的账户
+  let manufacturer; // 制造商账户 (本地为测试账户，公共网为部署账户)
+  let retailerAddress; // 零售商的最终公钥地址
+  let serviceCenterAddress; // 服务中心的最终公钥地址
+  
+  // Hardhat 提供的测试账户，用于本地模拟
+  const signers = await hre.ethers.getSigners(); 
+
+  if (networkName === "localhost" || networkName === "hardhat") {
+    // 适用于本地测试环境
+    deployer = signers[0];
+    manufacturer = signers[1];
+    retailerAddress = signers[2].address; 
+    serviceCenterAddress = signers[3].address;
+
+    // 部署后复制 ABI 文件到前端目录
+    copyAbi();
+
+  } else if (networkName === "sepolia" || networkName === "mainnet") {
+    // 适用于公共网络或测试网环境
+    
+    // 部署者/制造商都是配置在 hardhat.config.js 中的第一个私钥账户
+    deployer = signers[0];
+    manufacturer = deployer; // 简化：制造商使用部署者的账户
+    
+    // 从 .env 中读取 Sepolia/主网的真实地址
+    // ⚠️ 警告: 必须确保这些地址在您的 .env 文件中已配置并拥有测试币！
+    retailerAddress = process.env.SEPOLIA_RETAILER_ADDR; 
+    serviceCenterAddress = process.env.SEPOLIA_SERVICE_CENTER_ADDR;
+
+    if (!retailerAddress || !serviceCenterAddress) {
+        throw new Error("❌ Sepolia/主网部署失败：请在 .env 文件中配置 SEPOLIA_RETAILER_ADDR 和 SEPOLIA_SERVICE_CENTER_ADDR。");
+    }
+
+  } else {
+    throw new Error(`❌ 未知的网络: ${networkName}`);
+  }
+
+  console.log(`\n--- 部署到网络: ${networkName} ---`);
+  console.log("Deployer/Payer Address:", deployer.address);
+  console.log("Manufacturer Address:", manufacturer.address);
+  
+  // -----------------------------------------------------
+  // 2. 部署 ProvenanceAndWarranty 合约
+  // -----------------------------------------------------
+  const ContractFactory = await hre.ethers.getContractFactory("ProvenanceAndWarranty");
+  
+  // 部署时将制造商的地址传入构造函数
+  const provenanceAndWarranty = await ContractFactory.deploy(manufacturer.address);
+
+  await provenanceAndWarranty.waitForDeployment();
+  const contractAddress = await provenanceAndWarranty.getAddress();
+
+  console.log("\nContract Deployed to Address:", contractAddress);
+  
+  // -----------------------------------------------------
+  // 3. 初始化角色：调用合约函数设置零售商和服务中心
+  // -----------------------------------------------------
+  console.log("\n--- Initializing Roles on Contract ---");
+  
+  // 确保使用制造商的账户连接合约来发送交易
+  const manufacturerContract = provenanceAndWarranty.connect(manufacturer);
+  
+  // 添加零售商
+  let txRetailer = await manufacturerContract.addRetailer(retailerAddress);
+  await txRetailer.wait();
+  console.log(`✅ Added Retailer: ${retailerAddress}`);
+
+  // 添加服务中心
+  let txServiceCenter = await manufacturerContract.addServiceCenter(serviceCenterAddress);
+  await txServiceCenter.wait();
+  console.log(`✅ Added Service Center: ${serviceCenterAddress}`);
+  
+  console.log("--- Setup Complete ---");
+
+  // 返回关键信息
+  return {
+    contractAddress,
+    manufacturerAddress: manufacturer.address,
+    retailerAddress: retailerAddress,
+    serviceCenterAddress: serviceCenterAddress
+  };
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
